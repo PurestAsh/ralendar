@@ -32,7 +32,7 @@ impl Render for State {
 pub fn init_theme(cx: &mut App) {
     let theme_name = SharedString::from("Ayu Dark");
     // Load and watch themes from ./themes directory
-    ThemeRegistry::watch_dir(PathBuf::from("theme"), cx, move |cx| {
+    ThemeRegistry::watch_dir(PathBuf::from("/usr/share/ralendar/theme"), cx, move |cx| {
         if let Some(theme) = ThemeRegistry::global(cx)
             .themes()
             .get(&theme_name)
@@ -49,6 +49,8 @@ fn init_global(cx: &mut App) {
 }
 
 fn main() {
+    std::env::var("WAYLAND_DISPLAY").expect("$WAYLAND_DISPLAY not exist!");
+
     application().with_assets(assets::Assets).run(|cx| {
         init(cx);
         init_theme(cx);

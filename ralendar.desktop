@@ -1,7 +1,9 @@
 [Desktop Entry]
 Type=Application
 Name=Ralendar
+Name[zh_CN]=中国日历
 Comment=Native GPUI chinese calendar
+Comment[zh_CN]=一个基于GPUI的中国日历
 Exec=ralendar
 Path=/usr/share/ralendar
 Icon=ralendar

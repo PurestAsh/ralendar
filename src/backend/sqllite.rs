@@ -1,7 +1,10 @@
 use std::path::{Path, PathBuf};
 
 use chrono::{NaiveDate, NaiveTime};
-use rusqlite::{Connection, OptionalExtension, Result, params};
+use rusqlite::{
+    Connection, OptionalExtension, Result, params, params_from_iter,
+    types::Value,
+};
 
 use crate::backend::{
     Cal,
@@ -239,6 +242,57 @@ impl CalendarDb {
         res
     }
 
+    ///查询这一天的所有日程(已启用的日程)
+    pub fn day_event_filtered(
+        &self,
+        date: &NaiveDate,
+        cat_id: &Vec<i64>,
+    ) -> Vec<Event> {
+        let vars = Self::repeat_vars(cat_id.len());
+        let sql = format!(
+            "SELECT 
+                id,
+                category_id,
+                category_name,
+                title,
+                start_date,
+                start_time,
+                end_date,
+                end_time,
+                color,
+                all_day,
+                cal,
+                description
+            FROM events
+            WHERE category_id IN ({})
+            AND start_date <= ?
+            AND end_date >= ?",
+            vars
+        );
+        let mut stmt = self.conn.prepare(&sql).unwrap();
+        // 组装所有参数
+        let mut params: Vec<Value> = cat_id
+            .into_iter()
+            .map(|id| Value::Integer(*id))
+            .collect();
+        params.push(Value::Text(date.format("%F").to_string()));
+        params.push(Value::Text(date.format("%F").to_string()));
+        let mut rows = stmt.query(params_from_iter(params)).unwrap();
+
+        let mut res = Vec::new();
+        while let Some(row) = rows.next().unwrap() {
+            res.push(map_event(row).unwrap())
+        }
+        res
+    }
+
+    fn repeat_vars(count: usize) -> String {
+        let mut s = "?,".repeat(count);
+        // Remove trailing comma
+        s.pop();
+        s
+    }
+
     /// 根据日期和日程 ID 查询单个日程：
     /// 只要该日期落在 [start_date, end_date] 区间内即算命中；
     pub fn get_event_by_date(
@@ -299,4 +353,28 @@ fn map_category(row: &rusqlite::Row<'_>) -> Result<Category> {
         enabled: row.get_unwrap(3),
         sort_order: row.get_unwrap(4),
     })
+}
+
+#[cfg(test)]
+mod test {
+    use chrono::NaiveDate;
+
+    use crate::backend::CalendarDb;
+
+    fn set_env() {
+        unsafe {
+            std::env::set_var("RALENDAR_ENV", "1");
+        }
+    }
+
+    #[test]
+    fn day_event_filtered() {
+        set_env();
+        let db = CalendarDb::new();
+        let date = &NaiveDate::from_ymd_opt(2026, 10, 1);
+        let data = db.day_event_filtered(&date.unwrap(), &vec![1, 2]);
+        for ele in data {
+            println!("{:?}", ele)
+        }
+    }
 }

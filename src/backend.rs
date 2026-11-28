@@ -45,6 +45,10 @@ impl Backend {
         self.db.get_event(date)
     }
 
+    pub fn day_event_filtered(&self,date:&NaiveDate,cat_id:&Vec<i64>) -> Vec<Event> {
+        self.db.day_event_filtered(date,cat_id)
+    }
+
     /// 查询与日期区间有交集的全部日程（start 包含，end 不包含）。
     pub fn get_events_between(
         &self,

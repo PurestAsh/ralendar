@@ -17,6 +17,6 @@ pkgbase = ralendar
 	options = !strip
 	options = !debug
 	source = ralendar-0.1.0.tar.gz::https://github.com/PurestAsh/ralendar/archive/refs/tags/0.1.0.tar.gz
-	sha256sums = f6305589ba3dadfa371724b4f4a09035653404f55b61eefcdb2ad16c366cdba1
+	sha256sums = SKIP
 
 pkgname = ralendar

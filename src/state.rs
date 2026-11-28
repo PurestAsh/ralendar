@@ -128,6 +128,15 @@ impl State {
         &self.cats
     }
 
+    ///当前已经启用的日历
+    pub fn enabled_scheduale(&self) -> Vec<i64> {
+        self.cats
+            .iter()
+            .filter(|cat| cat.enabled)
+            .map(|cat| cat.id)
+            .collect()
+    }
+
     pub fn is_enabled_schedule(&self, cat_id: i64) -> bool {
         self.cats.iter().any(|cat| cat.id == cat_id && cat.enabled)
     }

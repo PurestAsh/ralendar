@@ -21,7 +21,7 @@ makedepends=(
   'libxkbcommon-x11'
 )
 source=("${pkgname}-${pkgver}.tar.gz::${url}/archive/refs/tags/${pkgver}.tar.gz")
-sha256sums=('f6305589ba3dadfa371724b4f4a09035653404f55b61eefcdb2ad16c366cdba1')
+sha256sums=('SKIP')
 
 build() {
   cd "${pkgname}-${pkgver}"
