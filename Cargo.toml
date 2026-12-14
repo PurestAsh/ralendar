@@ -9,3 +9,4 @@ gpui-kit = { git= "https://github.com/PurestAsh/gpui-kit.git"}
 rusqlite = { version = "0.40.2", features = ["chrono"] }
 serde = { version = "1.0.229" }
 serde_json = "1.0.154"
+tyme4rs = "1.5.1"

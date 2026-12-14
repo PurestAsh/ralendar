@@ -42,6 +42,25 @@ pub struct Event {
     pub description: Option<String>,
 }
 
+impl Event {
+    pub fn new_jieqi(jieqi: String, date: NaiveDate) -> Self {
+        Self {
+            id: -1,
+            category_id: -1,
+            category_name: String::new(),
+            title: jieqi,
+            start_date: date,
+            start_time: None,
+            end_date: date,
+            end_time: None,
+            color: 0x788976ff,
+            all_day: true,
+            cal: Cal::None,
+            description: None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Copy)]
 pub enum Cal {
     //休

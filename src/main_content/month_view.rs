@@ -1,4 +1,4 @@
-use std::{cell::Cell, ops::Sub};
+use std::{cell::Cell, ops::Sub, time::Instant, vec};
 
 use chrono::{Datelike, Days, Duration, Local, NaiveDate};
 
@@ -9,6 +9,7 @@ use gpui_kit::{
     component::{ActiveTheme, Theme},
     div, px, rgb,
 };
+use tyme4rs::tyme::{Culture, solar::SolarDay};
 
 use crate::{
     backend::{Backend, Cal, Event},
@@ -196,7 +197,43 @@ fn data_convertor(
             res[i].as_mut().unwrap().push(event);
         }
     }
-    res
+    add_jieqi(date, res)
+}
+
+fn add_jieqi(
+    start_date: NaiveDate,
+    mut events: [Option<Vec<Event>>; 42],
+) -> [Option<Vec<Event>>; 42] {
+    let start = Instant::now();
+    for i in 0..42 {
+        let date = start_date.checked_add_days(Days::new(i)).unwrap();
+        let solar_day = SolarDay::from_ymd(
+            date.year() as isize,
+            date.month() as usize,
+            date.day() as usize,
+        );
+        let term_day = solar_day.get_term_day();
+        if term_day.get_day_index() == 0 {
+            let event = &events[i as usize];
+            let term = term_day.get_name();
+            if event.is_none() {
+                events[i as usize] =
+                    Some(vec![Event::new_jieqi(term, date)])
+            } else {
+                events[i as usize]
+                    .as_mut()
+                    .unwrap()
+                    .insert(0, Event::new_jieqi(term, date));
+            }
+        }
+    }
+
+    let end = Instant::now();
+
+    let millis = end.sub(start).as_millis();
+    println!("add_jieqi 耗时:{}毫秒", millis);
+
+    events
 }
 
 /// 各分类统一取项目主题色，不使用参考网页里的配色。
@@ -205,7 +242,7 @@ fn cal_color(theme: &Theme, cal: Cal) -> Hsla {
         Cal::Rest => theme.danger,
         Cal::Work => theme.secondary_foreground,
         Cal::Leave => theme.success,
-        Cal::None => gpui_kit::transparent_black(),
+        Cal::None => theme.secondary_foreground,
     }
 }
 
