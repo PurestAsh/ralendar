@@ -12,6 +12,7 @@ use gpui_kit::{
 
 use crate::{
     backend::{Backend, Cal, Event},
+    dialog::new_event,
     entity::{ScheduleModel, SelectDate},
 };
 
@@ -285,12 +286,24 @@ fn day_cell(
         })
         .on_mouse_up(
             gpui_kit::MouseButton::Left,
-            cx.listener(move |state, _, _, cx| {
-                state.select_date.update(cx, |select_date, cx| {
-                    select_date.set_date(date);
-                    cx.notify();
-                });
-            }),
+            cx.listener(
+                move |state,
+                      e: &gpui_kit::MouseUpEvent,
+                      window,
+                      cx| {
+                    if e.click_count >= 2 {
+                        new_event(window, cx);
+                    }
+
+                    state.select_date.update(
+                        cx,
+                        |select_date, cx| {
+                            select_date.set_date(date);
+                            cx.notify();
+                        },
+                    );
+                },
+            ),
         )
         .overflow_hidden();
 
