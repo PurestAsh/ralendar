@@ -242,10 +242,11 @@ impl CalendarDb {
         res
     }
 
-    ///查询这一天的所有日程(已启用的日程)
+    ///查询一个时间范围内的日程。
     pub fn day_event_filtered(
         &self,
-        date: &NaiveDate,
+        start_date: &NaiveDate,
+        end_date: &NaiveDate,
         cat_id: &Vec<i64>,
     ) -> Vec<Event> {
         let vars = Self::repeat_vars(cat_id.len());
@@ -266,7 +267,7 @@ impl CalendarDb {
             FROM events
             WHERE category_id IN ({})
             AND start_date <= ?
-            AND end_date >= ?",
+            AND start_date >= ?",
             vars
         );
         let mut stmt = self.conn.prepare(&sql).unwrap();
@@ -275,8 +276,8 @@ impl CalendarDb {
             .into_iter()
             .map(|id| Value::Integer(*id))
             .collect();
-        params.push(Value::Text(date.format("%F").to_string()));
-        params.push(Value::Text(date.format("%F").to_string()));
+        params.push(Value::Text(end_date.format("%F").to_string()));
+        params.push(Value::Text(start_date.format("%F").to_string()));
         let mut rows = stmt.query(params_from_iter(params)).unwrap();
 
         let mut res = Vec::new();
@@ -353,28 +354,4 @@ fn map_category(row: &rusqlite::Row<'_>) -> Result<Category> {
         enabled: row.get_unwrap(3),
         sort_order: row.get_unwrap(4),
     })
-}
-
-#[cfg(test)]
-mod test {
-    use chrono::NaiveDate;
-
-    use crate::backend::CalendarDb;
-
-    fn set_env() {
-        unsafe {
-            std::env::set_var("RALENDAR_ENV", "1");
-        }
-    }
-
-    #[test]
-    fn day_event_filtered() {
-        set_env();
-        let db = CalendarDb::new();
-        let date = &NaiveDate::from_ymd_opt(2026, 10, 1);
-        let data = db.day_event_filtered(&date.unwrap(), &vec![1, 2]);
-        for ele in data {
-            println!("{:?}", ele)
-        }
-    }
 }

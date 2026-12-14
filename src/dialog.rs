@@ -8,21 +8,20 @@ use gpui_kit::{
         v_flex,
     },
     component::{
-        Sizable, WindowExt,
+        WindowExt,
         button::{Button, ButtonVariants},
-        color_picker::{ColorPicker, ColorSelect},
+        color_picker::ColorSelect,
         date_picker::{DatePicker, DatePickerState},
-        form::field,
         input::{Input, Textarea},
         select::{Select, SelectEvent, SelectState},
         switch::Switch,
     },
     div,
     prelude::FluentBuilder,
-    px, rgb,
+    rgb,
 };
 
-use crate::backend::{Backend, Category};
+use crate::backend::Backend;
 
 pub fn new_event(window: &mut Window, cx: &mut App) {
     let new_event_panel = cx.new(|cx| NewEventPanel::new(cx, window));

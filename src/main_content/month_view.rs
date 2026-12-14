@@ -1,8 +1,10 @@
-use chrono::{Datelike, Duration, NaiveDate};
+use std::{cell::Cell, ops::Sub};
+
+use chrono::{Datelike, Days, Duration, Local, NaiveDate};
 
 use gpui_kit::{
-    Context, Hsla, InteractiveElement, IntoElement, ParentElement,
-    Styled, Window,
+    Context, Entity, Hsla, InteractiveElement, IntoElement,
+    ParentElement, Render, Styled, Subscription, Window,
     base::{StyledExt, h_flex, v_flex},
     component::{ActiveTheme, Theme},
     div, px, rgb,
@@ -10,10 +12,132 @@ use gpui_kit::{
 
 use crate::{
     backend::{Backend, Cal, Event},
-    state::State,
+    entity::{ScheduleModel, SelectDate},
 };
 
-/// 星期表头，与参考网页一致，从周一开始。
+pub struct MonthView {
+    today: NaiveDate,
+    schedule: Entity<ScheduleModel>,
+    select_date: Entity<SelectDate>,
+    cached: MonthCache,
+    _sub: Subscription,
+    //test
+    c: Cell<u32>,
+}
+
+///一个月的事件缓存
+pub struct MonthCache {
+    cached_month: [Option<Vec<Event>>; 42],
+    y_m: (i32, u32),
+    //这个是用来给日历启动的关闭用的
+    dirty: bool,
+}
+
+impl MonthCache {
+    pub fn new(
+        year: i32,
+        month: u32,
+        cache: [Option<Vec<Event>>; 42],
+    ) -> Self {
+        Self {
+            cached_month: cache,
+            y_m: (year, month),
+            dirty: false,
+        }
+    }
+
+    pub fn is_dirty(&self, date: &NaiveDate) -> bool {
+        self.dirty
+            || date.year() != self.y_m.0
+            || date.month() != self.y_m.1
+    }
+
+    pub fn refresh(
+        &mut self,
+        year: i32,
+        month: u32,
+        cache: [Option<Vec<Event>>; 42],
+    ) {
+        self.cached_month = cache;
+        self.y_m = (year, month);
+        self.dirty = false;
+    }
+}
+
+impl MonthView {
+    pub fn new(
+        cx: &mut Context<Self>,
+        schedule: Entity<ScheduleModel>,
+        select_date: Entity<SelectDate>,
+    ) -> Self {
+        let today = Local::now().date_naive();
+        let sub1 = cx.observe(&schedule, |state, _, cx| {
+            state.dirty();
+            cx.notify();
+        });
+        let sub2 = cx.observe(&select_date, |_, _, cx| cx.notify());
+
+        let cached_month = init_cached_month(
+            &schedule,
+            &(today.year(), today.month()),
+            cx,
+        );
+        Self {
+            today,
+            schedule,
+            select_date,
+            cached: MonthCache::new(
+                today.year(),
+                today.month(),
+                cached_month,
+            ),
+            _sub: Subscription::join(sub1, sub2),
+            c: Cell::new(0),
+        }
+    }
+
+    pub fn events_by_index(&self, index: i64) -> &Option<Vec<Event>> {
+        &self.cached.cached_month[index as usize]
+    }
+
+    pub fn try_refresh(&mut self, cx: &Context<MonthView>) {
+        let date = self.select_date.read(cx).date();
+        if self.cached.is_dirty(date) {
+            let cached = init_cached_month(
+                &self.schedule,
+                &(date.year(), date.month()),
+                cx,
+            );
+            self.cached.refresh(date.year(), date.month(), cached);
+        }
+    }
+
+    pub fn dirty(&mut self) {
+        self.cached.dirty = true;
+    }
+}
+
+impl Render for MonthView {
+    fn render(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        println!("月视图渲染:{}", self.c.get());
+        self.c.set(self.c.get() + 1);
+
+        self.try_refresh(cx);
+
+        div()
+            .flex()
+            .size_full()
+            .bg(cx.theme().background)
+            .child(month_view(self, cx))
+            .child(detail(self, cx, window))
+    }
+}
+
+/// 星期表头,参考网页一致,从周一开始。
 const WEEKDAYS: [&str; 7] =
     ["周一", "周二", "周三", "周四", "周五", "周六", "周日"];
 const WEEKDAYS_FULL: [&str; 7] = [
@@ -25,6 +149,54 @@ const WEEKDAYS_FULL: [&str; 7] = [
     "星期五",
     "星期六",
 ];
+
+///一次性获取这个月的数据
+fn init_cached_month(
+    schedule: &Entity<ScheduleModel>,
+    y_m: &(i32, u32),
+    cx: &Context<MonthView>,
+) -> [Option<Vec<Event>>; 42] {
+    let start_date = month_start(y_m.0, y_m.1);
+    let end_date =
+        &start_date.checked_add_days(Days::new(41)).unwrap();
+    let cats_id = schedule.read(cx).enabled_scheduale();
+    let events = cx.global::<Backend>().day_event_filtered(
+        &start_date,
+        end_date,
+        &cats_id,
+    );
+    println!("重查数据库: 查询条件:{},{}", start_date, end_date);
+    data_convertor(start_date, events)
+}
+
+/// 这个月的第一天
+fn month_start(year: i32, month: u32) -> NaiveDate {
+    let first = NaiveDate::from_ymd_opt(year, month, 1).unwrap();
+    let offset = first.weekday().num_days_from_monday() as i64;
+    first - Duration::days(offset)
+}
+
+//把一个月视图的42单元格格式转换出来。
+fn data_convertor(
+    date: NaiveDate,
+    events: Vec<Event>,
+) -> [Option<Vec<Event>>; 42] {
+    let mut res: [Option<Vec<Event>>; 42] =
+        std::array::from_fn(|_| None);
+    for event in events {
+        let i = (event.start_date - date).num_days() as usize;
+        println!(
+            "i:{},start_time:{},end_time:{}",
+            i, date, event.start_date
+        );
+        if res[i].is_none() {
+            res[i] = Some(vec![event]);
+        } else {
+            res[i].as_mut().unwrap().push(event);
+        }
+    }
+    res
+}
 
 /// 各分类统一取项目主题色，不使用参考网页里的配色。
 fn cal_color(theme: &Theme, cal: Cal) -> Hsla {
@@ -78,37 +250,22 @@ fn chip(event: &Event, theme: &Theme) -> impl IntoElement {
         )
 }
 
-/// 详情面板里的标签（宽度自适应）。
-fn tag(label: String, color: Hsla) -> impl IntoElement {
-    h_flex()
-        .gap_1()
-        .px(px(8.))
-        .py(px(3.))
-        .rounded(px(6.))
-        .bg(color.opacity(0.16))
-        .child(
-            div()
-                .w(px(5.))
-                .h(px(5.))
-                .rounded_full()
-                .flex_shrink_0()
-                .bg(color),
-        )
-        .child(div().text_xs().text_color(color).child(label))
-}
-
 fn day_cell(
-    state: &mut State,
-    cx: &Context<State>,
+    //每个月当前的日期。
     date: NaiveDate,
+    select_date: &NaiveDate,
+    index: i64,
+    state: &mut MonthView,
+    cx: &Context<MonthView>,
 ) -> impl IntoElement {
-    let backend = cx.global::<Backend>();
-
     let is_weekend =
         matches!(date.weekday().num_days_from_monday(), 5 | 6);
-    let is_outside = date.month() != state.select_date().month();
-    let is_today = date.eq(state.today());
-    let is_selected = date.eq(state.select_date());
+    //这一天是不是当前月。
+    let is_outside = date.month() != select_date.month();
+    //这一天是不是今天
+    let is_today = date.eq(&state.today);
+    //这一天是否被鼠标选中
+    let is_selected = date.eq(select_date);
 
     let mut bg = if is_outside {
         cx.theme().background
@@ -128,8 +285,11 @@ fn day_cell(
         })
         .on_mouse_up(
             gpui_kit::MouseButton::Left,
-            cx.listener(move |state, _, _, _| {
-                state.change_select_date(date);
+            cx.listener(move |state, _, _, cx| {
+                state.select_date.update(cx, |select_date, cx| {
+                    select_date.set_date(date);
+                    cx.notify();
+                });
             }),
         )
         .overflow_hidden();
@@ -169,54 +329,51 @@ fn day_cell(
     if is_today {
         number = number.bg(cx.theme().primary);
     }
-    //今天的所有事件
-    let enabled_cats = state.enabled_scheduale();
-    let events = backend.day_event_filtered(&date, &enabled_cats);
+    let day_events = state.events_by_index(index);
+
     let mut top = h_flex()
         .w_full()
         .justify_between()
         .items_center()
         .child(number);
-    //休,和班有自己的特殊颜色
-    if events.iter().any(|event| event.cal == Cal::Rest) {
-        top = top.child(badge("休", cx.theme().success));
-    } else if events.iter().any(|s| s.cal == Cal::Work) {
-        top = top.child(badge("班", cx.theme().secondary_foreground));
-    }
-    cell = cell.child(top);
 
     // 日程条：最多三条，多余收起为 +N
     let mut chips = v_flex().w_full().gap(px(3.)).min_w(px(0.));
-    for event in events.iter().take(3) {
-        chips = chips.child(chip(&event, cx.theme()));
+
+    //休,和班有自己的特殊颜色
+    if let Some(events) = day_events {
+        if events.iter().any(|event| event.cal == Cal::Rest) {
+            top = top.child(badge("休", cx.theme().success));
+        } else if events.iter().any(|s| s.cal == Cal::Work) {
+            top = top
+                .child(badge("班", cx.theme().secondary_foreground));
+        }
+
+        for event in events.iter().take(3) {
+            chips = chips.child(chip(&event, cx.theme()));
+        }
+
+        if events.len() > 3 {
+            chips = chips.child(
+                div()
+                    .pl(px(2.))
+                    .text_xs()
+                    .text_color(cx.theme().muted_foreground)
+                    .child(format!("+{} 项", events.len() - 3)),
+            );
+        }
     }
-    if events.len() > 3 {
-        chips = chips.child(
-            div()
-                .pl(px(2.))
-                .text_xs()
-                .text_color(cx.theme().muted_foreground)
-                .child(format!("+{} 项", events.len() - 3)),
-        );
-    }
+
+    cell = cell.child(top);
     cell = cell.child(chips);
 
     cell
 }
 
 pub fn month_view(
-    state: &mut State,
-    cx: &Context<State>,
+    state: &mut MonthView,
+    cx: &Context<MonthView>,
 ) -> impl IntoElement {
-    let anchor = state.select_date();
-
-    let first =
-        NaiveDate::from_ymd_opt(anchor.year(), anchor.month(), 1)
-            .unwrap();
-    let offset = first.weekday().num_days_from_monday() as i64;
-    //这个月的周一
-    let start = first - Duration::days(offset);
-
     let mut head = div().grid().grid_cols(7).gap_1();
     for (i, wd) in WEEKDAYS.iter().enumerate() {
         let color = if i >= 5 {
@@ -236,9 +393,13 @@ pub fn month_view(
     }
 
     let mut grid = div().grid().grid_cols(7).grid_rows(6).gap_1();
+
+    let select_date = state.select_date.read(cx).date();
+    let start = month_start(select_date.year(), select_date.month());
+
     for n in 0..42 {
         let date = start + Duration::days(n);
-        grid = grid.child(day_cell(state, cx, date));
+        grid = grid.child(day_cell(date, select_date, n, state, cx));
     }
 
     v_flex()
@@ -252,15 +413,15 @@ pub fn month_view(
 
 /// 参考网页中 id="detail" 的右侧日期详情面板。
 fn detail(
-    state: &mut State,
-    cx: &Context<State>,
+    state: &mut MonthView,
+    cx: &Context<MonthView>,
     _: &mut Window,
 ) -> impl IntoElement {
-    let backend = cx.global::<Backend>();
+    // let backend = cx.global::<Backend>();
 
     let theme = cx.theme();
-    let is_today = state.is_today();
-    let date = *state.select_date();
+    let select_date = state.select_date.read(cx).date();
+    let is_today = state.today.eq(select_date);
 
     // ---------- 头部：日期、星期与假期标签 ----------
     let mut tags: Vec<gpui_kit::AnyElement> = Vec::new();
@@ -280,19 +441,6 @@ fn detail(
         );
     }
 
-    let in_holiday = in_holiday(state, backend);
-    if let Some((index, period, title)) = in_holiday {
-        tags.push(
-            tag(
-                format!(
-                    "{}假期 · 第 {} / {} 天",
-                    title, index, period
-                ),
-                theme.danger,
-            )
-            .into_any_element(),
-        );
-    }
     if tags.is_empty() {
         tags.push(
             div()
@@ -300,7 +448,7 @@ fn detail(
                 .text_color(theme.secondary_foreground)
                 .child(
                     if matches!(
-                        date.weekday().num_days_from_monday(),
+                        select_date.weekday().num_days_from_monday(),
                         5 | 6
                     ) {
                         "周末休息日"
@@ -327,8 +475,8 @@ fn detail(
                         .text_color(theme.foreground)
                         .child(format!(
                             "{}月{}日",
-                            date.month(),
-                            date.day()
+                            select_date.month(),
+                            select_date.day()
                         )),
                 )
                 .child(
@@ -337,8 +485,8 @@ fn detail(
                         .text_color(theme.secondary_foreground)
                         .child(format!(
                             "{}年 · {}",
-                            date.year(),
-                            WEEKDAYS_FULL[date
+                            select_date.year(),
+                            WEEKDAYS_FULL[select_date
                                 .weekday()
                                 .num_days_from_sunday()
                                 as usize],
@@ -347,8 +495,11 @@ fn detail(
         )
         .child(h_flex().flex_wrap().gap_1p5().children(tags));
 
-    let events = backend.get_event(date);
+    let start = month_start(select_date.year(), select_date.month());
 
+    let index = select_date.sub(start).num_days();
+    let all_event = &state.events_by_index(index);
+    let len = all_event.as_ref().map_or_default(|x| x.len());
     let mut body = v_flex()
         .flex_1()
         .min_h(px(0.))
@@ -360,42 +511,12 @@ fn detail(
                 .text_xs()
                 .font_semibold()
                 .text_color(theme.muted_foreground)
-                .child(format!("当日日程 · {} 项", events.len())),
+                .child(format!("当日日程 · {} 项", len)),
         );
-
-    if events.is_empty() {
-        body = body.child(
-            v_flex()
-                .gap_2()
-                .p_4()
-                .rounded(px(10.))
-                .border_1()
-                .border_color(theme.border)
-                .bg(theme.muted.opacity(0.4))
-                .child(
-                    div()
-                        .text_sm()
-                        .font_semibold()
-                        .text_color(theme.foreground)
-                        .child("这一天还没有日程"),
-                )
-                .child(
-                    div()
-                        .text_xs()
-                        .text_color(theme.secondary_foreground)
-                        .child("选中月视图中的其他日期查看详情，或用下方按钮为这一天添加日程。"),
-                ),
-        );
-    } else {
+    if let Some(events) = all_event {
         let mut list = v_flex().gap_2().w_full();
         for event in events {
             let color = rgb(event.color);
-            //todo  这里要实可能有只有几个小时的日程
-            // let time = if seed.start.is_empty() {
-            //     "全天".to_string()
-            // } else {
-            //     format!("{}-{}", seed.start, seed.end)
-            // };
             let mut item = h_flex()
                 .w_full()
                 .items_start()
@@ -423,7 +544,7 @@ fn detail(
                                 .text_sm()
                                 .font_semibold()
                                 .text_color(theme.foreground)
-                                .child(event.title),
+                                .child(event.title.to_string()),
                         )
                         .child(
                             div()
@@ -437,17 +558,40 @@ fn detail(
                                 )),
                         ),
                 );
-            if let Some(desc) = event.description {
+            if let Some(desc) = &event.description {
                 item = item.child(
                     div()
                         .text_xs()
                         .text_color(theme.muted_foreground)
-                        .child(desc),
+                        .child(desc.to_string()),
                 );
             }
             list = list.child(item);
         }
         body = body.child(list);
+    } else {
+        body = body.child(
+            v_flex()
+                .gap_2()
+                .p_4()
+                .rounded(px(10.))
+                .border_1()
+                .border_color(theme.border)
+                .bg(theme.muted.opacity(0.4))
+                .child(
+                    div()
+                        .text_sm()
+                        .font_semibold()
+                        .text_color(theme.foreground)
+                        .child("这一天还没有日程"),
+                )
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(theme.secondary_foreground)
+                        .child("选中月视图中的其他日期查看详情，或用下方按钮为这一天添加日程。"),
+                ),
+        );
     }
 
     v_flex()
@@ -458,39 +602,6 @@ fn detail(
         .border_color(theme.border)
         .child(head)
         .child(body)
-    // .child(foot)
-}
-
-pub fn main_content(
-    state: &mut State,
-    cx: &Context<State>,
-    window: &mut Window,
-) -> impl IntoElement {
-    div()
-        .flex()
-        .size_full()
-        .bg(cx.theme().background)
-        .child(month_view(state, cx))
-        .child(detail(state, cx, window))
-}
-
-pub fn in_holiday(
-    state: &State,
-    backend: &Backend,
-) -> Option<(i64, i64, String)> {
-    let date = *state.select_date();
-    let event = backend.get_event_by_date(1, date);
-
-    event.map(|event| {
-        let start_date = event.start_date;
-
-        let index = (date - start_date).num_days() + 1;
-
-        let period =
-            (event.end_date - event.start_date).num_days() + 1;
-
-        (index, period, event.title)
-    })
 }
 
 #[cfg(test)]

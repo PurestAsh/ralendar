@@ -1,7 +1,8 @@
 use chrono::{Datelike, Local, NaiveDate, Timelike};
 
 use gpui_kit::{
-    AnyElement, Context, Hsla, IntoElement, ParentElement, Styled,
+    AnyElement, Context, Entity, IntoElement, ParentElement, Render,
+    Styled, Subscription,
     base::{StyledExt, h_flex, v_flex},
     component::{ActiveTheme, Theme, scroll::ScrollableElement},
     div, px, relative, rgb,
@@ -9,10 +10,8 @@ use gpui_kit::{
 
 use crate::{
     backend::{Backend, Event},
-    state::State,
+    entity::SelectDate,
 };
-
-use super::month_view::in_holiday;
 
 /// 时间轴上一小时的高度。
 const HOUR_HEIGHT: f32 = 56.;
@@ -139,25 +138,10 @@ fn clock(minutes: i64) -> String {
     format!("{:02}:{:02}", minutes / 60, minutes % 60)
 }
 
-fn tag(text: String, color: Hsla) -> AnyElement {
-    h_flex()
-        .h(px(18.))
-        .px(px(6.))
-        .gap(px(4.))
-        .rounded(px(4.))
-        .bg(color.opacity(0.16))
-        .text_xs()
-        .text_color(color)
-        .items_center()
-        .child(text)
-        .into_any_element()
-}
-
 fn header(
     date: NaiveDate,
     today: NaiveDate,
     count: usize,
-    holiday: Option<(i64, i64, String)>,
     theme: &Theme,
 ) -> impl IntoElement {
     let mut tags: Vec<AnyElement> = Vec::new();
@@ -176,13 +160,6 @@ fn header(
                 .child("今天")
                 .into_any_element(),
         );
-    }
-
-    if let Some((index, period, title)) = holiday {
-        tags.push(tag(
-            format!("{}假期 · 第 {} / {} 天", title, index, period),
-            theme.danger,
-        ));
     }
 
     h_flex()
@@ -428,50 +405,64 @@ fn timeline(
         )
 }
 
-/// 日视图：左侧时间刻度 + 右侧时间轴，重叠日程自动分列。
-pub fn day_view(
-    state: &mut State,
-    cx: &Context<State>,
-) -> impl IntoElement {
-    let backend = cx.global::<Backend>();
+///日视图，用来显示这一天的所有日程。
+pub struct DayView {
+    ///有可能是从月视图切换过来的。
+    /// 当月视图点击某一天后，要跳转到这里。
+    select_date: Entity<SelectDate>,
+    _sub: Subscription,
+}
 
-    let theme = cx.theme();
-    let date = *state.select_date();
-    let today = Local::now().date_naive();
-    let events = backend.get_event(date);
+impl DayView {
+    pub fn new(
+        select_date: Entity<SelectDate>,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let _sub = cx.observe(&select_date, |_, _, cx| cx.notify());
+        Self { select_date, _sub }
+    }
+}
 
-    // 有开始时间的进时间轴，其余（节假日、全天日程）进顶部栏。
-    let mut all_day: Vec<&Event> = Vec::new();
-    let mut timed: Vec<&Event> = Vec::new();
-    for event in &events {
-        if event.start_time.is_some() {
-            timed.push(event);
-        } else {
-            all_day.push(event);
+impl Render for DayView {
+    fn render(
+        &mut self,
+        _window: &mut gpui_kit::Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let backend = cx.global::<Backend>();
+
+        let theme = cx.theme();
+        let date = self.select_date.read(cx).date();
+        let today = Local::now().date_naive();
+        let events = backend.get_event(*date);
+
+        // 有开始时间的进时间轴，其余（节假日、全天日程）进顶部栏。
+        let mut all_day: Vec<&Event> = Vec::new();
+        let mut timed: Vec<&Event> = Vec::new();
+        for event in &events {
+            if event.start_time.is_some() {
+                timed.push(event);
+            } else {
+                all_day.push(event);
+            }
         }
+        all_day.sort_by(|a, b| {
+            a.start_date
+                .cmp(&b.start_date)
+                .then_with(|| a.title.cmp(&b.title))
+        });
+
+        let mut content = v_flex()
+            .size_full()
+            .p_3()
+            .gap_2()
+            .bg(theme.background)
+            .child(header(*date, today, events.len(), theme));
+
+        if !all_day.is_empty() {
+            content = content.child(all_day_row(&all_day, theme));
+        }
+
+        content.child(timeline(&timed, *date, theme))
     }
-    all_day.sort_by(|a, b| {
-        a.start_date
-            .cmp(&b.start_date)
-            .then_with(|| a.title.cmp(&b.title))
-    });
-
-    let mut content = v_flex()
-        .size_full()
-        .p_3()
-        .gap_2()
-        .bg(theme.background)
-        .child(header(
-            date,
-            today,
-            events.len(),
-            in_holiday(state, backend),
-            theme,
-        ));
-
-    if !all_day.is_empty() {
-        content = content.child(all_day_row(&all_day, theme));
-    }
-
-    content.child(timeline(&timed, date, theme))
 }

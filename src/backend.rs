@@ -1,6 +1,8 @@
 mod model;
 mod sqllite;
 
+use std::cell::Cell;
+
 use chrono::NaiveDate;
 use chrono::NaiveTime;
 use gpui_kit::Global;
@@ -12,6 +14,7 @@ pub use sqllite::CalendarDb;
 
 pub struct Backend {
     db: CalendarDb,
+    count: Cell<u32>,
 }
 
 impl Global for Backend {}
@@ -20,12 +23,8 @@ impl Backend {
     pub fn new() -> Self {
         Self {
             db: CalendarDb::new(),
+            count: Cell::new(0),
         }
-    }
-
-    ///获取所有日历
-    pub fn get_cats_name(&self) -> Vec<String> {
-        self.db.get_cats_name()
     }
 
     pub fn get_categories(&self) -> Vec<Category> {
@@ -41,21 +40,20 @@ impl Backend {
         self.db.get_event_by_date(id, date)
     }
 
+    ///获取这一天的数据
     pub fn get_event(&self, date: NaiveDate) -> Vec<Event> {
         self.db.get_event(date)
     }
 
-    pub fn day_event_filtered(&self,date:&NaiveDate,cat_id:&Vec<i64>) -> Vec<Event> {
-        self.db.day_event_filtered(date,cat_id)
-    }
-
-    /// 查询与日期区间有交集的全部日程（start 包含，end 不包含）。
-    pub fn get_events_between(
+    pub fn day_event_filtered(
         &self,
-        start: NaiveDate,
-        end: NaiveDate,
+        start_date: &NaiveDate,
+        end_date: &NaiveDate,
+        cats_id: &Vec<i64>,
     ) -> Vec<Event> {
-        self.db.get_events_between(start, end)
+        // println!("日查询接口次数:{}", self.count.get());
+        self.count.set(self.count.get() + 1);
+        self.db.day_event_filtered(start_date, end_date, cats_id)
     }
 
     pub fn save_event(
