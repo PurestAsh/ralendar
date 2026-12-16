@@ -23,7 +23,8 @@ pub struct MonthView {
     select_date: Entity<SelectDate>,
     cached: MonthCache,
     _sub: Subscription,
-    //test
+
+    #[cfg(debug_assertions)]
     c: Cell<u32>,
 }
 
@@ -94,6 +95,8 @@ impl MonthView {
                 cached_month,
             ),
             _sub: Subscription::join(sub1, sub2),
+
+            #[cfg(debug_assertions)]
             c: Cell::new(0),
         }
     }
@@ -125,17 +128,31 @@ impl Render for MonthView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        println!("月视图渲染:{}", self.c.get());
+        #[cfg(debug_assertions)]
+        let start = Instant::now();
+        #[cfg(debug_assertions)]
         self.c.set(self.c.get() + 1);
 
         self.try_refresh(cx);
 
-        div()
+        let res = div()
             .flex()
             .size_full()
             .bg(cx.theme().background)
             .child(month_view(self, cx))
-            .child(detail(self, cx, window))
+            .child(detail(self, cx, window));
+
+        #[cfg(debug_assertions)]
+        {
+            let end = Instant::now();
+            println!(
+                "月视图渲染 {}: {}毫秒",
+                self.c.get(),
+                end.sub(start).as_millis()
+            );
+            self.c.set(self.c.get() + 1);
+        }
+        res
     }
 }
 
@@ -162,12 +179,27 @@ fn init_cached_month(
     let end_date =
         &start_date.checked_add_days(Days::new(41)).unwrap();
     let cats_id = schedule.read(cx).enabled_scheduale();
+
+    #[cfg(debug_assertions)]
+    let start = Instant::now();
+
     let events = cx.global::<Backend>().day_event_filtered(
         &start_date,
         end_date,
         &cats_id,
     );
-    println!("重查数据库: 查询条件:{},{}", start_date, end_date);
+
+    #[cfg(debug_assertions)]
+    {
+        let end = Instant::now();
+        println!(
+            "重查数据库,耗时:{}毫秒,条件:{},{}",
+            end.sub(start).as_millis(),
+            start_date,
+            end_date
+        );
+    }
+
     data_convertor(start_date, events)
 }
 
@@ -187,10 +219,6 @@ fn data_convertor(
         std::array::from_fn(|_| None);
     for event in events {
         let i = (event.start_date - date).num_days() as usize;
-        println!(
-            "i:{},start_time:{},end_time:{}",
-            i, date, event.start_date
-        );
         if res[i].is_none() {
             res[i] = Some(vec![event]);
         } else {
