@@ -3514,6 +3514,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "lunar-lite"
+version = "2.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3df8d25001383760c37656895235107ab100d836f7415309192b31a4f1bafaea"
+dependencies = [
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "lyon"
 version = "1.0.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4940,10 +4949,10 @@ version = "0.1.0"
 dependencies = [
  "chrono",
  "gpui-kit",
+ "lunar-lite",
  "rusqlite",
  "serde",
  "serde_json",
- "tyme4rs",
 ]
 
 [[package]]
@@ -6644,16 +6653,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d2df906b07856748fa3f6e0ad0cbaa047052d4a7dd609e231c4f72cee8c36f31"
 dependencies = [
  "core_maths",
-]
-
-[[package]]
-name = "tyme4rs"
-version = "1.5.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0a32c38e8ea6464a418f6c89dad69f2fdb505173c2f015e3d7d44a2122ea2191"
-dependencies = [
- "lazy_static",
- "regex",
 ]
 
 [[package]]

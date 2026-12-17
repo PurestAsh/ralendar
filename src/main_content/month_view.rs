@@ -2,6 +2,11 @@ use std::{cell::Cell, ops::Sub, time::Instant, vec};
 
 use chrono::{Datelike, Days, Duration, Local, NaiveDate};
 
+use crate::{
+    backend::{Backend, Cal, Event},
+    dialog::new_event,
+    entity::{ScheduleModel, SelectDate},
+};
 use gpui_kit::{
     Context, Entity, Hsla, InteractiveElement, IntoElement,
     ParentElement, Render, Styled, Subscription, Window,
@@ -9,13 +14,7 @@ use gpui_kit::{
     component::{ActiveTheme, Theme},
     div, px, rgb,
 };
-use tyme4rs::tyme::{Culture, solar::SolarDay};
-
-use crate::{
-    backend::{Backend, Cal, Event},
-    dialog::new_event,
-    entity::{ScheduleModel, SelectDate},
-};
+use lunar_lite::{SolarDate, solar_term_on, solar_to_lunar};
 
 pub struct MonthView {
     today: NaiveDate,
@@ -29,18 +28,25 @@ pub struct MonthView {
 }
 
 ///一个月的事件缓存
-pub struct MonthCache {
-    cached_month: [Option<Vec<Event>>; 42],
+struct MonthCache {
+    cached_month: [CacheEntry; 42],
     y_m: (i32, u32),
     //这个是用来给日历启动的关闭用的
     dirty: bool,
+}
+
+/// 农历日
+/// 事件列表。
+struct CacheEntry {
+    lunar_day: &'static str,
+    events: Option<Vec<Event>>,
 }
 
 impl MonthCache {
     pub fn new(
         year: i32,
         month: u32,
-        cache: [Option<Vec<Event>>; 42],
+        cache: [CacheEntry; 42],
     ) -> Self {
         Self {
             cached_month: cache,
@@ -59,7 +65,7 @@ impl MonthCache {
         &mut self,
         year: i32,
         month: u32,
-        cache: [Option<Vec<Event>>; 42],
+        cache: [CacheEntry; 42],
     ) {
         self.cached_month = cache;
         self.y_m = (year, month);
@@ -102,7 +108,11 @@ impl MonthView {
     }
 
     pub fn events_by_index(&self, index: i64) -> &Option<Vec<Event>> {
-        &self.cached.cached_month[index as usize]
+        &self.cached.cached_month[index as usize].events
+    }
+
+    pub fn lunar_day(&self, index: i64) -> &'static str {
+        self.cached.cached_month[index as usize].lunar_day
     }
 
     pub fn try_refresh(&mut self, cx: &Context<MonthView>) {
@@ -146,7 +156,7 @@ impl Render for MonthView {
         {
             let end = Instant::now();
             println!(
-                "月视图渲染 {}: {}毫秒",
+                "第{}次月视图总渲染时间{}毫秒",
                 self.c.get(),
                 end.sub(start).as_millis()
             );
@@ -174,14 +184,14 @@ fn init_cached_month(
     schedule: &Entity<ScheduleModel>,
     y_m: &(i32, u32),
     cx: &Context<MonthView>,
-) -> [Option<Vec<Event>>; 42] {
+) -> [CacheEntry; 42] {
+    #[cfg(debug_assertions)]
+    let start = Instant::now();
+
     let start_date = month_start(y_m.0, y_m.1);
     let end_date =
         &start_date.checked_add_days(Days::new(41)).unwrap();
     let cats_id = schedule.read(cx).enabled_scheduale();
-
-    #[cfg(debug_assertions)]
-    let start = Instant::now();
 
     let events = cx.global::<Backend>().day_event_filtered(
         &start_date,
@@ -189,18 +199,20 @@ fn init_cached_month(
         &cats_id,
     );
 
+    let res = data_convertor(start_date, events);
+
     #[cfg(debug_assertions)]
     {
         let end = Instant::now();
         println!(
-            "重查数据库,耗时:{}毫秒,条件:{},{}",
+            "init_cached_month,耗时:{}毫秒,条件:{},{}",
             end.sub(start).as_millis(),
             start_date,
             end_date
         );
     }
 
-    data_convertor(start_date, events)
+    res
 }
 
 /// 这个月的第一天
@@ -214,54 +226,46 @@ fn month_start(year: i32, month: u32) -> NaiveDate {
 fn data_convertor(
     date: NaiveDate,
     events: Vec<Event>,
-) -> [Option<Vec<Event>>; 42] {
-    let mut res: [Option<Vec<Event>>; 42] =
-        std::array::from_fn(|_| None);
+) -> [CacheEntry; 42] {
+    let mut res: [CacheEntry; 42] = std::array::from_fn(|i| {
+        let next_date =
+            date.checked_add_days(Days::new(i as u64)).unwrap();
+        let solar_date = SolarDate {
+            year: next_date.year(),
+            month: next_date.month() as u8,
+            day: next_date.day() as u8,
+        };
+
+        //农历
+        let lunar = solar_to_lunar(solar_date).unwrap();
+        let lunar_day = if lunar.day == 1 {
+            lunar.chinese_month_name()
+        } else {
+            lunar.chinese_day_name()
+        };
+        //节气
+        let term = solar_term_on(solar_date).unwrap();
+        let events = match term {
+            None => None,
+            Some(lunar_term) => Some(vec![Event::new_jieqi(
+                lunar_term.chinese_name().to_string(),
+                date,
+            )]),
+        };
+
+        CacheEntry { lunar_day, events }
+    });
+    //用户事件
     for event in events {
         let i = (event.start_date - date).num_days() as usize;
-        if res[i].is_none() {
-            res[i] = Some(vec![event]);
+        if res[i].events.is_none() {
+            res[i].events = Some(vec![event]);
         } else {
-            res[i].as_mut().unwrap().push(event);
-        }
-    }
-    add_jieqi(date, res)
-}
-
-fn add_jieqi(
-    start_date: NaiveDate,
-    mut events: [Option<Vec<Event>>; 42],
-) -> [Option<Vec<Event>>; 42] {
-    let start = Instant::now();
-    for i in 0..42 {
-        let date = start_date.checked_add_days(Days::new(i)).unwrap();
-        let solar_day = SolarDay::from_ymd(
-            date.year() as isize,
-            date.month() as usize,
-            date.day() as usize,
-        );
-        let term_day = solar_day.get_term_day();
-        if term_day.get_day_index() == 0 {
-            let event = &events[i as usize];
-            let term = term_day.get_name();
-            if event.is_none() {
-                events[i as usize] =
-                    Some(vec![Event::new_jieqi(term, date)])
-            } else {
-                events[i as usize]
-                    .as_mut()
-                    .unwrap()
-                    .insert(0, Event::new_jieqi(term, date));
-            }
+            res[i].events.as_mut().unwrap().push(event);
         }
     }
 
-    let end = Instant::now();
-
-    let millis = end.sub(start).as_millis();
-    println!("add_jieqi 耗时:{}毫秒", millis);
-
-    events
+    res
 }
 
 /// 各分类统一取项目主题色，不使用参考网页里的配色。
@@ -411,9 +415,9 @@ fn day_cell(
 
     let mut top = h_flex()
         .w_full()
-        .justify_between()
         .items_center()
-        .child(number);
+        .child(number)
+        .child(div().w_full());
 
     // 日程条：最多三条，多余收起为 +N
     let mut chips = v_flex().w_full().gap(px(3.)).min_w(px(0.));
@@ -441,6 +445,8 @@ fn day_cell(
             );
         }
     }
+    let lunar_day = state.lunar_day(index);
+    top = top.child(div().child(lunar_day).text_xs().pr(px(1.)));
 
     cell = cell.child(top);
     cell = cell.child(chips);
